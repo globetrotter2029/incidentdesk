@@ -1,1 +1,33 @@
-# incidentdesk
+# IncidentDesk
+
+IncidentDesk is a MERN incident tracking and postmortem management application.
+
+## Project structure
+
+- `backend/` contains the Express API, Mongoose models, services, validation, tests, and seed scripts.
+- `frontend/` contains the React application built with Vite.
+
+## Prerequisites
+
+- Node.js
+- npm
+
+## Backend setup
+
+1. Run `npm --prefix backend install`.
+2. Copy `backend/.env.example` to `backend/.env` if you want to configure a port. The minimal startup server defaults to port `5000`.
+3. Run `npm --prefix backend run dev`.
+
+## Frontend setup
+
+1. Run `npm --prefix frontend install`.
+2. Copy `frontend/.env.example` to `frontend/.env` if you want to configure `VITE_API_URL`.
+3. Run `npm --prefix frontend run dev`.
+
+## Verify startup
+
+Run `npm --prefix backend run dev` and confirm the server reports its listening port. In a separate terminal, run `npm --prefix frontend run dev`, open the printed local URL, and confirm the IncidentDesk placeholder page renders.
+
+The backend test script is configured for Jest and Supertest, but tests will be added in a later development phase.
+
+Environment examples are in `backend/.env.example` and `frontend/.env.example`. Do not commit real `.env` files or credentials.
