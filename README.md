@@ -11,12 +11,14 @@ IncidentDesk is a MERN incident tracking and postmortem management application.
 
 - Node.js
 - npm
+- MongoDB
 
 ## Backend setup
 
 1. Run `npm --prefix backend install`.
-2. Copy `backend/.env.example` to `backend/.env` if you want to configure a port. The minimal startup server defaults to port `5000`.
-3. Run `npm --prefix backend run dev`.
+2. Copy `backend/.env.example` to `backend/.env` and set `MONGODB_URI`. The server defaults to port `5000`.
+3. Ensure MongoDB is running and accessible at `MONGODB_URI`.
+4. Run `npm --prefix backend run dev`.
 
 ## Frontend setup
 
