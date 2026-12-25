@@ -35,7 +35,10 @@ export default function LoginPage() {
     >
       <form className="auth-form" onSubmit={handleSubmit}>
         {location.state?.message && (
-          <p className="form-notice" role="status">
+          <p
+            className={location.state.messageType === "error" ? "form-notice form-notice-error" : "form-notice"}
+            role={location.state.messageType === "error" ? "alert" : "status"}
+          >
             {location.state.message}
           </p>
         )}

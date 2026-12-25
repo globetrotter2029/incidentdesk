@@ -155,3 +155,64 @@ export const authApi = {
     return apiRequest("/api/auth/logout", { method: "POST" });
   },
 };
+
+function buildQueryString(parameters) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(parameters)) {
+    if (value !== undefined && value !== null && value !== "") {
+      query.set(key, String(value));
+    }
+  }
+  const serialized = query.toString();
+  return serialized ? `?${serialized}` : "";
+}
+
+export const dashboardApi = {
+  getSummary() {
+    return apiRequest("/api/dashboard");
+  },
+};
+
+export const incidentApi = {
+  list(parameters = {}) {
+    return apiRequest(`/api/incidents${buildQueryString(parameters)}`);
+  },
+  get(id) {
+    return apiRequest(`/api/incidents/${encodeURIComponent(id)}`);
+  },
+  create(incident) {
+    return apiRequest("/api/incidents", {
+      method: "POST",
+      body: JSON.stringify(incident),
+    });
+  },
+  update(id, updates) {
+    return apiRequest(`/api/incidents/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(updates),
+    });
+  },
+  changeStatus(id, status) {
+    return apiRequest(`/api/incidents/${encodeURIComponent(id)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+  },
+  addComment(id, comment) {
+    return apiRequest(`/api/incidents/${encodeURIComponent(id)}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ comment }),
+    });
+  },
+  updatePostmortem(id, postmortem) {
+    return apiRequest(`/api/incidents/${encodeURIComponent(id)}/postmortem`, {
+      method: "PATCH",
+      body: JSON.stringify(postmortem),
+    });
+  },
+  delete(id) {
+    return apiRequest(`/api/incidents/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+};

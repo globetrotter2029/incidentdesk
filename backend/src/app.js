@@ -4,6 +4,7 @@ const cors = require("cors");
 const config = require("./config/env");
 const authRoutes = require("./routes/authRoutes");
 const incidentRoutes = require("./routes/incidentRoutes");
+const dashboardRoutes = require("./routes/dashboardRoutes");
 const { csrfProtection } = require("./middleware/csrf");
 
 const app = express();
@@ -28,6 +29,7 @@ app.use(
 );
 app.use(csrfProtection);
 app.use("/api/auth", authRoutes);
+app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/incidents", incidentRoutes);
 app.use((error, req, res, next) => {
   if (error.type === "entity.parse.failed") {
