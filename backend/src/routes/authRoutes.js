@@ -2,6 +2,7 @@ const express = require("express");
 const { rateLimit } = require("express-rate-limit");
 const authController = require("../controllers/authController");
 const authenticate = require("../middleware/authenticate");
+const { csrfProtection } = require("../middleware/csrf");
 
 function createLoginRateLimiter(options = {}) {
   return rateLimit({
@@ -22,13 +23,20 @@ function createLoginRateLimiter(options = {}) {
 
 const router = express.Router();
 
-router.post("/register", authController.register);
+router.get("/csrf", authController.csrf);
+router.post("/register", csrfProtection, authController.register);
 router.post(
   "/login",
+  csrfProtection,
   createLoginRateLimiter(),
   authController.login,
 );
-router.post("/logout", authenticate(), authController.logout);
+router.post(
+  "/logout",
+  csrfProtection,
+  authenticate(),
+  authController.logout,
+);
 router.get("/me", authenticate(), authController.me);
 
 module.exports = router;

@@ -2,6 +2,10 @@ const jwt = require("jsonwebtoken");
 const config = require("../config/env");
 const authService = require("../services/authService");
 const {
+  csrfCookieOptions,
+  createCsrfToken,
+} = require("../middleware/csrf");
+const {
   RegistrationValidationError,
   DuplicateEmailError,
   InvalidCredentialsError,
@@ -89,7 +93,23 @@ function logout(req, res) {
     expires: new Date(0),
     maxAge: 0,
   });
+  res.cookie("csrfToken", "", {
+    ...csrfCookieOptions(config),
+    expires: new Date(0),
+    maxAge: 0,
+  });
   return res.status(204).send();
+}
+
+function csrf(req, res) {
+  const csrfToken = createCsrfToken();
+
+  res.cookie("csrfToken", csrfToken, csrfCookieOptions(config));
+  return res.status(200).json({
+    data: {
+      csrfToken,
+    },
+  });
 }
 
 function me(req, res) {
@@ -104,5 +124,6 @@ module.exports = {
   register,
   login,
   logout,
+  csrf,
   me,
 };

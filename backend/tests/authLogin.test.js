@@ -52,6 +52,150 @@ function mockFindOneWithSelectedHash(user) {
   };
 }
 
+const csrfToken = "a".repeat(64);
+
+function csrfCookie() {
+  return `csrfToken=${csrfToken}`;
+}
+
+test("CSRF endpoint returns a token and sets the readable cookie", async () => {
+  const response = await supertest(app)
+    .get("/api/auth/csrf")
+    .expect(200);
+
+  assert.equal(typeof response.body.data.csrfToken, "string");
+  assert.ok(response.body.data.csrfToken.length >= 32);
+  assert.match(response.headers["set-cookie"][0], /csrfToken=/);
+  assert.match(response.headers["set-cookie"][0], /SameSite=Lax/);
+  assert.match(response.headers["set-cookie"][0], /Path=\//);
+  assert.doesNotMatch(response.headers["set-cookie"][0], /HttpOnly/i);
+});
+
+test("CSRF middleware accepts matching cookie and header", async () => {
+  const isolatedApp = express();
+  isolatedApp.use(express.json());
+  isolatedApp.use(require("cookie-parser")());
+  isolatedApp.use(require("../src/middleware/csrf").csrfProtection);
+  isolatedApp.post("/protected", (req, res) => res.status(200).json({ ok: true }));
+
+  await supertest(isolatedApp)
+    .post("/protected")
+    .set("Cookie", csrfCookie())
+    .set("X-CSRF-Token", csrfToken)
+    .expect(200);
+});
+
+test("CSRF middleware rejects a missing cookie", async () => {
+  const isolatedApp = express();
+  isolatedApp.use(express.json());
+  isolatedApp.use(require("cookie-parser")());
+  isolatedApp.use(require("../src/middleware/csrf").csrfProtection);
+  isolatedApp.post("/protected", (req, res) => res.status(200).json({ ok: true }));
+
+  const response = await supertest(isolatedApp)
+    .post("/protected")
+    .set("X-CSRF-Token", csrfToken)
+    .expect(403);
+
+  assert.equal(response.body.error.code, "CSRF_COOKIE_MISSING");
+});
+
+test("CSRF middleware rejects a missing header", async () => {
+  const isolatedApp = express();
+  isolatedApp.use(express.json());
+  isolatedApp.use(require("cookie-parser")());
+  isolatedApp.use(require("../src/middleware/csrf").csrfProtection);
+  isolatedApp.post("/protected", (req, res) => res.status(200).json({ ok: true }));
+
+  const response = await supertest(isolatedApp)
+    .post("/protected")
+    .set("Cookie", csrfCookie())
+    .expect(403);
+
+  assert.equal(response.body.error.code, "CSRF_TOKEN_MISSING");
+});
+
+test("CSRF middleware rejects mismatched values", async () => {
+  const isolatedApp = express();
+  isolatedApp.use(express.json());
+  isolatedApp.use(require("cookie-parser")());
+  isolatedApp.use(require("../src/middleware/csrf").csrfProtection);
+  isolatedApp.post("/protected", (req, res) => res.status(200).json({ ok: true }));
+
+  const response = await supertest(isolatedApp)
+    .post("/protected")
+    .set("Cookie", csrfCookie())
+    .set("X-CSRF-Token", "b".repeat(64))
+    .expect(403);
+
+  assert.equal(response.body.error.code, "CSRF_TOKEN_MISMATCH");
+});
+
+test("CSRF middleware rejects a malformed cookie", async () => {
+  const isolatedApp = express();
+  isolatedApp.use(express.json());
+  isolatedApp.use(require("cookie-parser")());
+  isolatedApp.use(require("../src/middleware/csrf").csrfProtection);
+  isolatedApp.post("/protected", (req, res) => res.status(200).json({ ok: true }));
+
+  const response = await supertest(isolatedApp)
+    .post("/protected")
+    .set("Cookie", "csrfToken=not-valid-hex")
+    .set("X-CSRF-Token", csrfToken)
+    .expect(403);
+
+  assert.equal(response.body.error.code, "CSRF_COOKIE_INVALID");
+});
+
+test("CSRF middleware rejects a malformed header", async () => {
+  const isolatedApp = express();
+  isolatedApp.use(express.json());
+  isolatedApp.use(require("cookie-parser")());
+  isolatedApp.use(require("../src/middleware/csrf").csrfProtection);
+  isolatedApp.post("/protected", (req, res) => res.status(200).json({ ok: true }));
+
+  const response = await supertest(isolatedApp)
+    .post("/protected")
+    .set("Cookie", csrfCookie())
+    .set("X-CSRF-Token", "g".repeat(64))
+    .expect(403);
+
+  assert.equal(response.body.error.code, "CSRF_TOKEN_INVALID");
+});
+
+test("CSRF middleware does not block safe methods", async () => {
+  const isolatedApp = express();
+  isolatedApp.use(require("../src/middleware/csrf").csrfProtection);
+  isolatedApp.get("/safe", (req, res) => res.status(200).json({ ok: true }));
+
+  await supertest(isolatedApp)
+    .get("/safe")
+    .expect(200);
+});
+
+test("registration, login, and logout require CSRF protection", async () => {
+  await supertest(app)
+    .post("/api/auth/register")
+    .send({
+      name: "Avery Engineer",
+      email: "avery@example.com",
+      password: "Password123!",
+    })
+    .expect(403);
+
+  await supertest(app)
+    .post("/api/auth/login")
+    .send({
+      email: "avery@example.com",
+      password: "Password123!",
+    })
+    .expect(403);
+
+  await supertest(app)
+    .post("/api/auth/logout")
+    .expect(403);
+});
+
 test("successful login creates an HttpOnly JWT cookie", async () => {
   const passwordHash = await bcrypt.hash("Password123!", 12);
   mockFindOneWithSelectedHash(
@@ -62,6 +206,8 @@ test("successful login creates an HttpOnly JWT cookie", async () => {
 
   const response = await supertest(app)
     .post("/api/auth/login")
+    .set("Cookie", csrfCookie())
+    .set("X-CSRF-Token", csrfToken)
     .send({
       email: "  AVERY@EXAMPLE.COM ",
       password: "Password123!",
@@ -82,6 +228,8 @@ test("unknown email and incorrect password return the same generic error", async
 
   const unknownResponse = await supertest(app)
     .post("/api/auth/login")
+    .set("Cookie", csrfCookie())
+    .set("X-CSRF-Token", csrfToken)
     .send({
       email: "unknown@example.com",
       password: "Password123!",
@@ -93,6 +241,8 @@ test("unknown email and incorrect password return the same generic error", async
 
   const incorrectResponse = await supertest(app)
     .post("/api/auth/login")
+    .set("Cookie", csrfCookie())
+    .set("X-CSRF-Token", csrfToken)
     .send({
       email: "avery@example.com",
       password: "WrongPassword123!",
@@ -198,7 +348,8 @@ test("logout requires authentication and clears the JWT cookie", async () => {
 
   const response = await supertest(app)
     .post("/api/auth/logout")
-    .set("Cookie", `token=${token}`)
+    .set("Cookie", [`token=${token}`, csrfCookie()])
+    .set("X-CSRF-Token", csrfToken)
     .expect(204);
 
   assert.equal(response.text, "");
@@ -207,6 +358,11 @@ test("logout requires authentication and clears the JWT cookie", async () => {
   assert.match(response.headers["set-cookie"][0], /SameSite=Lax/);
   assert.match(response.headers["set-cookie"][0], /Expires=/);
   assert.match(response.headers["set-cookie"][0], /Max-Age=0/i);
+  assert.ok(
+    response.headers["set-cookie"].some((header) =>
+      header.includes("csrfToken="),
+    ),
+  );
 });
 
 test("CORS allows the configured origin", async () => {
@@ -288,6 +444,8 @@ test("registration endpoint still creates an engineer", async () => {
 
   const response = await supertest(app)
     .post("/api/auth/register")
+    .set("Cookie", csrfCookie())
+    .set("X-CSRF-Token", csrfToken)
     .send({
       name: "Avery Engineer",
       email: "  AVERY@EXAMPLE.COM ",
