@@ -47,6 +47,43 @@ function sendError(res, error) {
     });
   }
 
+  if (
+    error instanceof incidentService.InvalidStatusError ||
+    error instanceof incidentService.IncompletePostmortemError
+  ) {
+    return res.status(error.statusCode).json({
+      error: {
+        code: error.code,
+        message: error.message,
+        ...(error.details
+          ? { details: error.details }
+          : {}),
+      },
+    });
+  }
+
+  if (
+    error instanceof incidentService.InvalidStatusTransitionError
+  ) {
+    return res.status(error.statusCode).json({
+      error: {
+        code: error.code,
+        message: error.message,
+      },
+    });
+  }
+
+  if (
+    error instanceof incidentService.StatusTransactionError
+  ) {
+    return res.status(error.statusCode).json({
+      error: {
+        code: error.code,
+        message: error.message,
+      },
+    });
+  }
+
   return res.status(500).json({
     error: {
       code: "SERVER_ERROR",
@@ -134,10 +171,42 @@ function deleteIncidentController(options = {}) {
   };
 }
 
+function changeIncidentStatusController(options = {}) {
+  return async function changeStatus(req, res) {
+    if (
+      !req.body ||
+      typeof req.body !== "object" ||
+      Array.isArray(req.body) ||
+      Object.keys(req.body).length !== 1 ||
+      !Object.prototype.hasOwnProperty.call(req.body, "status")
+    ) {
+      return res.status(422).json({
+        error: {
+          code: "INVALID_STATUS",
+          message: "Request body must contain only a status field.",
+        },
+      });
+    }
+
+    try {
+      const result = await incidentService.changeIncidentStatus(
+        req.params.id,
+        req.body.status,
+        req.user,
+        options,
+      );
+      return res.status(200).json({ data: result });
+    } catch (error) {
+      return sendError(res, error);
+    }
+  };
+}
+
 module.exports = {
   createIncidentController,
   listIncidentController,
   getIncidentController,
   updateIncidentController,
   deleteIncidentController,
+  changeIncidentStatusController,
 };

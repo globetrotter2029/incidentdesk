@@ -105,6 +105,46 @@ class DeletionTransactionError extends Error {
   }
 }
 
+class InvalidStatusError extends Error {
+  constructor() {
+    super("Status must be Open, Investigating, Resolved, or Closed.");
+    this.name = "InvalidStatusError";
+    this.code = "INVALID_STATUS";
+    this.statusCode = 422;
+  }
+}
+
+class InvalidStatusTransitionError extends Error {
+  constructor() {
+    super("The requested status transition is invalid.");
+    this.name = "InvalidStatusTransitionError";
+    this.code = "INVALID_STATUS_TRANSITION";
+    this.statusCode = 409;
+  }
+}
+
+class IncompletePostmortemError extends Error {
+  constructor(fields) {
+    super("A complete postmortem is required before closing the incident.");
+    this.name = "IncompletePostmortemError";
+    this.code = "INCOMPLETE_POSTMORTEM";
+    this.statusCode = 422;
+    this.details = fields.map((field) => ({
+      field,
+      message: `${field} must contain non-whitespace text.`,
+    }));
+  }
+}
+
+class StatusTransactionError extends Error {
+  constructor(message = "Status update failed and was rolled back.") {
+    super(message);
+    this.name = "StatusTransactionError";
+    this.code = "STATUS_TRANSACTION_FAILED";
+    this.statusCode = 500;
+  }
+}
+
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -825,6 +865,220 @@ async function updateIncident(id, input, options = {}) {
   return serializeIncident(incident, assigneeUser, creatorUser);
 }
 
+async function changeIncidentStatus(id, status, actorUser, options = {}) {
+  validateIncidentId(id);
+
+  if (
+    !status ||
+    typeof status !== "string" ||
+    !STATUSES.includes(status)
+  ) {
+    throw new InvalidStatusError();
+  }
+
+  const IncidentModel = options.IncidentModel || Incident;
+  const IncidentEventModel =
+    options.IncidentEventModel || IncidentEvent;
+  const startSession =
+    options.startSession ||
+    (() => mongoose.startSession());
+
+  let session;
+
+  try {
+    session = await startSession();
+  } catch {
+    throw new StatusTransactionError(
+      "Incident status update requires a MongoDB transaction.",
+    );
+  }
+
+  if (!session || typeof session.withTransaction !== "function") {
+    if (session && typeof session.endSession === "function") {
+      try {
+        await session.endSession();
+      } catch (cleanupError) {
+        console.error(
+          "Failed to end MongoDB session after transaction setup failure:",
+          cleanupError,
+        );
+      }
+    }
+    throw new StatusTransactionError(
+      "Incident status update requires a MongoDB transaction.",
+    );
+  }
+
+  let updatedIncident;
+  let timelineEvent;
+  let operationError = null;
+  let transactionCommitted = false;
+
+  try {
+    await session.withTransaction(async () => {
+      const incidentQuery = IncidentModel.findById(id);
+      if (
+        incidentQuery &&
+        typeof incidentQuery.session === "function"
+      ) {
+        incidentQuery.session(session);
+      }
+      const incident = await incidentQuery;
+
+      if (!incident) {
+        throw new IncidentNotFoundError();
+      }
+
+      const previousStatus = incident.status;
+      const allowedNext =
+        previousStatus === "Open"
+          ? ["Investigating"]
+          : previousStatus === "Investigating"
+            ? ["Resolved"]
+            : previousStatus === "Resolved"
+              ? ["Investigating", "Closed"]
+              : [];
+
+      if (!allowedNext.includes(status)) {
+        throw new InvalidStatusTransitionError();
+      }
+
+      if (status === "Closed") {
+        const incompleteFields = ["rootCause", "fix", "prevention"].filter(
+          (field) =>
+            typeof incident[field] !== "string" ||
+            incident[field].trim() === "",
+        );
+
+        if (incompleteFields.length > 0) {
+          throw new IncompletePostmortemError(incompleteFields);
+        }
+      }
+
+      const now = new Date();
+      const updates = {
+        status,
+        updatedAt: now,
+      };
+
+      if (status === "Resolved") {
+        updates.resolvedAt = now;
+      } else if (
+        previousStatus === "Resolved" &&
+        status === "Investigating"
+      ) {
+        updates.resolvedAt = null;
+      }
+
+      if (status === "Closed") {
+        updates.closedAt = now;
+      }
+
+      const updateQuery = IncidentModel.findByIdAndUpdate(
+        id,
+        { $set: updates },
+        {
+          new: true,
+          runValidators: true,
+          session,
+        },
+      );
+
+      if (
+        updateQuery &&
+        typeof updateQuery.populate === "function"
+      ) {
+        updateQuery.populate("assignee", "name email role");
+        updateQuery.populate("creator", "name email role");
+      }
+
+      updatedIncident = await updateQuery;
+
+      if (!updatedIncident) {
+        throw new IncidentNotFoundError();
+      }
+
+      const eventData = {
+        incident: id,
+        actor: actorUser._id || actorUser.id,
+        type: "status",
+        previousStatus,
+        newStatus: status,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      if (
+        typeof IncidentEventModel.create === "function"
+      ) {
+        const createdEvents = await IncidentEventModel.create(
+          [eventData],
+          { session },
+        );
+        timelineEvent = Array.isArray(createdEvents)
+          ? createdEvents[0]
+          : createdEvents;
+      } else {
+        throw new StatusTransactionError(
+          "Incident status update could not create the timeline event.",
+        );
+      }
+    });
+    transactionCommitted = true;
+
+  } catch (error) {
+    operationError = error;
+  } finally {
+    if (typeof session.endSession === "function") {
+      try {
+        await session.endSession();
+      } catch (cleanupError) {
+        console.error(
+          "Failed to end MongoDB session after incident status transaction:",
+          cleanupError,
+        );
+      }
+    }
+  }
+
+  if (operationError) {
+    if (
+      operationError instanceof IncidentNotFoundError ||
+      operationError instanceof InvalidStatusTransitionError ||
+      operationError instanceof IncompletePostmortemError ||
+      operationError instanceof InvalidStatusError ||
+      operationError instanceof StatusTransactionError
+    ) {
+      throw operationError;
+    }
+    throw new StatusTransactionError();
+  }
+
+  if (!transactionCommitted) {
+    throw new StatusTransactionError();
+  }
+
+  return {
+      incident: serializeIncident(
+        updatedIncident,
+        updatedIncident.assignee &&
+        typeof updatedIncident.assignee === "object"
+          ? updatedIncident.assignee
+          : null,
+        updatedIncident.creator &&
+        typeof updatedIncident.creator === "object"
+          ? updatedIncident.creator
+          : null,
+      ),
+      timelineEvent: serializeTimelineEvent(
+        {
+          ...timelineEvent,
+          actor: actorUser,
+        },
+      ),
+    };
+}
+
 async function deleteIncident(id, options = {}) {
   validateIncidentId(id);
 
@@ -912,6 +1166,7 @@ module.exports = {
   listIncidents,
   getIncidentById,
   updateIncident,
+  changeIncidentStatus,
   deleteIncident,
   validateIncidentUpdate,
   serializeTimelineEvent,
@@ -924,6 +1179,10 @@ module.exports = {
   InvalidIncidentIdError,
   IncidentNotFoundError,
   DeletionTransactionError,
+  InvalidStatusError,
+  InvalidStatusTransitionError,
+  IncompletePostmortemError,
+  StatusTransactionError,
   InvalidAssigneeIdError,
   AssigneeNotFoundError,
   AssigneeNotEngineerError,

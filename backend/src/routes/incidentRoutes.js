@@ -8,6 +8,7 @@ const {
   getIncidentController,
   updateIncidentController,
   deleteIncidentController,
+  changeIncidentStatusController,
 } = require("../controllers/incidentController");
 
 function createIncidentRouter(options = {}) {
@@ -41,6 +42,14 @@ function createIncidentRouter(options = {}) {
     authenticate({ UserModel: options.UserModel }),
     requireRole("engineer", "admin"),
     updateIncidentController(options),
+  );
+
+  router.patch(
+    "/:id/status",
+    csrfProtection,
+    authenticate({ UserModel: options.UserModel }),
+    requireRole("engineer", "admin"),
+    changeIncidentStatusController(options),
   );
 
   router.delete(
