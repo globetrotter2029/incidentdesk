@@ -145,6 +145,15 @@ class StatusTransactionError extends Error {
   }
 }
 
+class CommentTransactionError extends Error {
+  constructor(message = "Comment creation failed and was rolled back.") {
+    super(message);
+    this.name = "CommentTransactionError";
+    this.code = "COMMENT_TRANSACTION_FAILED";
+    this.statusCode = 500;
+  }
+}
+
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -614,6 +623,268 @@ function serializeTimelineEvent(event) {
   result.createdAt = plainEvent.createdAt;
 
   return result;
+}
+
+function validateIncidentComment(input) {
+  const errors = [];
+
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    errors.push({
+      field: "body",
+      message: "Request body must be a JSON object.",
+    });
+    return { isValid: false, errors, comment: "" };
+  }
+
+  for (const field of Object.keys(input)) {
+    if (field !== "comment") {
+      errors.push({
+        field,
+        message: `${field} is not allowed.`,
+      });
+    }
+  }
+
+  const comment =
+    typeof input.comment === "string" ? input.comment.trim() : "";
+
+  if (typeof input.comment !== "string" || comment === "") {
+    errors.push({
+      field: "comment",
+      message: "comment must contain non-whitespace text.",
+    });
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors,
+    comment,
+  };
+}
+
+function validatePostmortemUpdate(input) {
+  const errors = [];
+  const updates = {};
+  const allowedFields = ["rootCause", "fix", "prevention"];
+
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return {
+      isValid: false,
+      errors: [{
+        field: "body",
+        message: "Request body must be a JSON object.",
+      }],
+      updates,
+    };
+  }
+
+  for (const field of Object.keys(input)) {
+    if (!allowedFields.includes(field)) {
+      errors.push({
+        field,
+        message: `${field} is not allowed.`,
+      });
+      continue;
+    }
+
+    if (typeof input[field] !== "string") {
+      errors.push({
+        field,
+        message: `${field} must be a string.`,
+      });
+      continue;
+    }
+
+    updates[field] = input[field].trim();
+  }
+
+  if (Object.keys(input).length === 0) {
+    errors.push({
+      field: "body",
+      message: "At least one postmortem field must be supplied.",
+    });
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors,
+    updates,
+  };
+}
+
+async function createIncidentComment(id, input, actorUser, options = {}) {
+  validateIncidentId(id);
+
+  const validation = validateIncidentComment(input);
+  if (!validation.isValid) {
+    throw new IncidentValidationError(validation.errors);
+  }
+
+  const IncidentModel = options.IncidentModel || Incident;
+  const IncidentEventModel =
+    options.IncidentEventModel || IncidentEvent;
+  const startSession =
+    options.startSession ||
+    (() => mongoose.startSession());
+
+  if (
+    typeof IncidentModel.findByIdAndUpdate !== "function" ||
+    typeof IncidentEventModel.create !== "function"
+  ) {
+    throw new CommentTransactionError();
+  }
+
+  let session;
+  try {
+    session = await startSession();
+  } catch {
+    throw new CommentTransactionError(
+      "Comment creation requires a MongoDB transaction.",
+    );
+  }
+
+  if (!session || typeof session.withTransaction !== "function") {
+    if (session && typeof session.endSession === "function") {
+      try {
+        await session.endSession();
+      } catch (cleanupError) {
+        console.error(
+          "Failed to end MongoDB session after comment transaction setup failure:",
+          cleanupError,
+        );
+      }
+    }
+    throw new CommentTransactionError(
+      "Comment creation requires a MongoDB transaction.",
+    );
+  }
+
+  let timelineEvent;
+  let operationError = null;
+  let transactionCommitted = false;
+
+  try {
+    await session.withTransaction(async () => {
+      const incidentQuery = IncidentModel.findById(id);
+      if (
+        incidentQuery &&
+        typeof incidentQuery.session === "function"
+      ) {
+        incidentQuery.session(session);
+      }
+      const incident = await incidentQuery;
+
+      if (!incident) {
+        throw new IncidentNotFoundError();
+      }
+
+      const updatedIncident = await IncidentModel.findByIdAndUpdate(
+        id,
+        { $set: { updatedAt: new Date() } },
+        {
+          new: true,
+          runValidators: true,
+          session,
+        },
+      );
+
+      if (!updatedIncident) {
+        throw new IncidentNotFoundError();
+      }
+
+      const eventData = {
+        incident: id,
+        actor: actorUser._id || actorUser.id,
+        type: "comment",
+        comment: validation.comment,
+      };
+      const createdEvents = await IncidentEventModel.create(
+        [eventData],
+        { session },
+      );
+      timelineEvent = Array.isArray(createdEvents)
+        ? createdEvents[0]
+        : createdEvents;
+
+      if (!timelineEvent) {
+        throw new CommentTransactionError();
+      }
+    });
+    transactionCommitted = true;
+  } catch (error) {
+    operationError = error;
+  } finally {
+    if (typeof session.endSession === "function") {
+      try {
+        await session.endSession();
+      } catch (cleanupError) {
+        console.error(
+          "Failed to end MongoDB session after incident comment transaction:",
+          cleanupError,
+        );
+      }
+    }
+  }
+
+  if (operationError) {
+    if (
+      operationError instanceof IncidentNotFoundError ||
+      operationError instanceof CommentTransactionError
+    ) {
+      throw operationError;
+    }
+    throw new CommentTransactionError();
+  }
+
+  if (!transactionCommitted) {
+    throw new CommentTransactionError();
+  }
+
+  const event =
+    typeof timelineEvent.toObject === "function"
+      ? timelineEvent.toObject()
+      : timelineEvent;
+
+  return serializeTimelineEvent({
+    ...event,
+    actor: actorUser,
+  });
+}
+
+async function updateIncidentPostmortem(id, input, options = {}) {
+  validateIncidentId(id);
+
+  const validation = validatePostmortemUpdate(input);
+  if (!validation.isValid) {
+    throw new IncidentValidationError(validation.errors);
+  }
+
+  const IncidentModel = options.IncidentModel || Incident;
+  const query = IncidentModel.findByIdAndUpdate(
+    id,
+    { $set: validation.updates },
+    { new: true, runValidators: true },
+  );
+  const incident = await query;
+
+  if (!incident) {
+    throw new IncidentNotFoundError();
+  }
+
+  const plainIncident =
+    typeof incident.toObject === "function"
+      ? incident.toObject()
+      : incident;
+
+  return {
+    id: plainIncident._id
+      ? String(plainIncident._id)
+      : plainIncident.id,
+    rootCause: plainIncident.rootCause || "",
+    fix: plainIncident.fix || "",
+    prevention: plainIncident.prevention || "",
+    updatedAt: plainIncident.updatedAt,
+  };
 }
 
 async function populateIncidentQuery(query) {
@@ -1101,7 +1372,14 @@ async function deleteIncident(id, options = {}) {
 
   if (!session || typeof session.withTransaction !== "function") {
     if (session && typeof session.endSession === "function") {
-      await session.endSession();
+      try {
+        await session.endSession();
+      } catch (cleanupError) {
+        console.error(
+          "Failed to end MongoDB session after deletion transaction setup failure:",
+          cleanupError,
+        );
+      }
     }
     throw new DeletionTransactionError(
       "Incident deletion requires a MongoDB transaction.",
@@ -1156,7 +1434,14 @@ async function deleteIncident(id, options = {}) {
     );
   } finally {
     if (typeof session.endSession === "function") {
-      await session.endSession();
+      try {
+        await session.endSession();
+      } catch (cleanupError) {
+        console.error(
+          "Failed to end MongoDB session after incident deletion transaction:",
+          cleanupError,
+        );
+      }
     }
   }
 }
@@ -1166,6 +1451,8 @@ module.exports = {
   listIncidents,
   getIncidentById,
   updateIncident,
+  createIncidentComment,
+  updateIncidentPostmortem,
   changeIncidentStatus,
   deleteIncident,
   validateIncidentUpdate,
@@ -1183,6 +1470,7 @@ module.exports = {
   InvalidStatusTransitionError,
   IncompletePostmortemError,
   StatusTransactionError,
+  CommentTransactionError,
   InvalidAssigneeIdError,
   AssigneeNotFoundError,
   AssigneeNotEngineerError,

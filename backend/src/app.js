@@ -30,6 +30,15 @@ app.use(csrfProtection);
 app.use("/api/auth", authRoutes);
 app.use("/api/incidents", incidentRoutes);
 app.use((error, req, res, next) => {
+  if (error.type === "entity.parse.failed") {
+    return res.status(400).json({
+      error: {
+        code: "INVALID_JSON",
+        message: "Request body must be valid JSON.",
+      },
+    });
+  }
+
   if (error.code === "CORS_ORIGIN_NOT_ALLOWED") {
     return res.status(error.status || 403).json({
       error: {

@@ -79,6 +79,7 @@ function createTestApp(options = {}) {
     started: false,
     committed: false,
     aborted: false,
+    endSessionCalls: 0,
   };
   let stagedTimelineDelete = false;
   let stagedIncidentDelete = false;
@@ -218,6 +219,10 @@ function createTestApp(options = {}) {
       },
       async endSession() {
         transactionState.ended = true;
+        transactionState.endSessionCalls += 1;
+        if (options.endSessionError) {
+          throw options.endSessionError;
+        }
       },
     };
   };
@@ -479,6 +484,38 @@ test("admin can delete incident after deleting timeline events", async () => {
   assert.equal(setup.transactionState.incidentDeleted, true);
   assert.equal(setup.transactionState.timelineDeleted, true);
   assert.equal(setup.getStoredIncident(), null);
+  assert.equal(setup.transactionState.endSessionCalls, 1);
+});
+
+test("successful deletion remains successful if session cleanup fails", async () => {
+  const admin = publicUser(ADMIN_ID, "admin");
+  const setup = createTestApp({
+    currentUser: admin,
+    endSessionError: new Error("session cleanup failed"),
+  });
+  const originalConsoleError = console.error;
+  const loggedErrors = [];
+  console.error = (...args) => loggedErrors.push(args);
+
+  let response;
+  try {
+    response = await supertest(setup.app)
+      .delete(`/api/incidents/${INCIDENT_ID}`)
+      .set("Cookie", authCookie(admin))
+      .set("X-CSRF-Token", CSRF_TOKEN)
+      .expect(204);
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(response.text, "");
+  assert.equal(setup.transactionState.committed, true);
+  assert.equal(setup.transactionState.incidentDeleted, true);
+  assert.equal(setup.transactionState.timelineDeleted, true);
+  assert.equal(setup.transactionState.endSessionCalls, 1);
+  assert.equal(setup.getStoredIncident(), null);
+  assert.equal(loggedErrors.length, 1);
+  assert.match(loggedErrors[0][0], /incident deletion transaction/);
 });
 
 test("engineer cannot delete an incident", async () => {

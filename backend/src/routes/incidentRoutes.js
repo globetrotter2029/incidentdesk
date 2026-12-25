@@ -9,6 +9,8 @@ const {
   updateIncidentController,
   deleteIncidentController,
   changeIncidentStatusController,
+  createIncidentCommentController,
+  updateIncidentPostmortemController,
 } = require("../controllers/incidentController");
 
 function createIncidentRouter(options = {}) {
@@ -50,6 +52,22 @@ function createIncidentRouter(options = {}) {
     authenticate({ UserModel: options.UserModel }),
     requireRole("engineer", "admin"),
     changeIncidentStatusController(options),
+  );
+
+  router.post(
+    "/:id/comments",
+    csrfProtection,
+    authenticate({ UserModel: options.UserModel }),
+    requireRole("engineer", "admin"),
+    createIncidentCommentController(options),
+  );
+
+  router.patch(
+    "/:id/postmortem",
+    csrfProtection,
+    authenticate({ UserModel: options.UserModel }),
+    requireRole("engineer", "admin"),
+    updateIncidentPostmortemController(options),
   );
 
   router.delete(

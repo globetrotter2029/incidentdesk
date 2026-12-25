@@ -12,7 +12,26 @@ function sendError(res, error) {
   }
 
   if (
-    error instanceof incidentService.InvalidAssigneeIdError ||
+    error instanceof incidentService.InvalidIncidentIdError ||
+    error instanceof incidentService.InvalidAssigneeIdError
+  ) {
+    const field =
+      error instanceof incidentService.InvalidIncidentIdError
+        ? "id"
+        : "assignee";
+    return res.status(error.statusCode).json({
+      error: {
+        code: "INVALID_ID",
+        message: "One or more IDs are invalid.",
+        details: [{
+          field,
+          message: `${field} must be a valid MongoDB ObjectId.`,
+        }],
+      },
+    });
+  }
+
+  if (
     error instanceof incidentService.AssigneeNotFoundError ||
     error instanceof incidentService.AssigneeNotEngineerError
   ) {
@@ -24,10 +43,7 @@ function sendError(res, error) {
     });
   }
 
-  if (
-    error instanceof incidentService.InvalidIncidentIdError ||
-    error instanceof incidentService.IncidentNotFoundError
-  ) {
+  if (error instanceof incidentService.IncidentNotFoundError) {
     return res.status(error.statusCode).json({
       error: {
         code: error.code,
@@ -74,7 +90,8 @@ function sendError(res, error) {
   }
 
   if (
-    error instanceof incidentService.StatusTransactionError
+    error instanceof incidentService.StatusTransactionError ||
+    error instanceof incidentService.CommentTransactionError
   ) {
     return res.status(error.statusCode).json({
       error: {
@@ -202,6 +219,37 @@ function changeIncidentStatusController(options = {}) {
   };
 }
 
+function createIncidentCommentController(options = {}) {
+  return async function createComment(req, res) {
+    try {
+      const event = await incidentService.createIncidentComment(
+        req.params.id,
+        req.body,
+        req.user,
+        options,
+      );
+      return res.status(201).json({ data: event });
+    } catch (error) {
+      return sendError(res, error);
+    }
+  };
+}
+
+function updateIncidentPostmortemController(options = {}) {
+  return async function updatePostmortem(req, res) {
+    try {
+      const incident = await incidentService.updateIncidentPostmortem(
+        req.params.id,
+        req.body,
+        options,
+      );
+      return res.status(200).json({ data: incident });
+    } catch (error) {
+      return sendError(res, error);
+    }
+  };
+}
+
 module.exports = {
   createIncidentController,
   listIncidentController,
@@ -209,4 +257,6 @@ module.exports = {
   updateIncidentController,
   deleteIncidentController,
   changeIncidentStatusController,
+  createIncidentCommentController,
+  updateIncidentPostmortemController,
 };

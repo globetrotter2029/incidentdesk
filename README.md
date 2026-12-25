@@ -30,13 +30,15 @@ IncidentDesk is a MERN incident tracking and postmortem management application.
 
 Run `npm --prefix backend run dev` and confirm the server reports its listening port. In a separate terminal, run `npm --prefix frontend run dev`, open the printed local URL, and confirm the IncidentDesk placeholder page renders.
 
-The backend test script is configured for Jest and Supertest, but tests will be added in a later development phase.
+The backend API supports incident status transitions, timeline comments, and postmortem drafts and updates. Comment and status changes appear in the incident timeline.
+
+Run the backend tests with `npm --prefix backend test`.
 
 Environment examples are in `backend/.env.example` and `frontend/.env.example`. Do not commit real `.env` files or credentials.
 
 ## MongoDB Transaction Requirement
 
-Deleting an incident and its timeline requires MongoDB transaction support to ensure both operations succeed or neither operation is applied. Use a replica-set or sharded MongoDB deployment. Standalone MongoDB deployments do not support multi-document transactions, so incident deletion will fail safely rather than risk partial deletion.
+Adding a comment, changing incident status, and deleting an incident with its timeline require MongoDB transaction support to keep the incident and timeline consistent. Use a replica-set or sharded MongoDB deployment. Standalone MongoDB deployments do not support multi-document transactions, so these operations fail safely rather than risk partial updates.
 
 ## Incident deletion
 

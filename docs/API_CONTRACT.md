@@ -989,12 +989,11 @@ Assumptions:
 
 ## 8. Existing-model consistency notes
 
-The contract maps the proposed API to the current models with these interpretations:
+The implemented API uses the existing models with these interpretations:
 
 - `User` uses `name`, `email`, `passwordHash`, `role`, and timestamps. Public API responses omit `passwordHash`. `password` is the plaintext registration/login request field and is never persisted.
 - `Incident` uses `title`, `description`, `service`, `severity`, `status`, `assignee`, `creator`, `rootCause`, `fix`, `prevention`, `resolvedAt`, `closedAt`, and timestamps.
 - `IncidentEvent` uses `incident`, `actor`, `type`, `comment`, `previousStatus`, `newStatus`, and timestamps.
 - `assignee` is optional in `Incident`, so list and detail responses allow `null`.
-- The current `IncidentEvent` type enums and status enums match the contract.
-- The proposed API does not add IncidentEvent fields that are not present in the model.
-- No existing source file is changed by this contract; implementation should later create routes, controllers, services, and middleware as separate work.
+- The `IncidentEvent` type enum supports comments and status changes; postmortem updates use the existing `Incident` fields and do not create a separate event type.
+- The API does not add `IncidentEvent` fields or duplicate models.
