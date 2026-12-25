@@ -1,19 +1,12 @@
-const path = require("node:path");
-
-require("dotenv").config({
-  path: path.resolve(__dirname, "..", ".env"),
-});
-
+const config = require("./config/env");
 const app = require("./app");
 const connectDB = require("./config/db");
 
-const port = process.env.PORT || 5000;
-
 async function startServer() {
-  await connectDB();
+  await connectDB(config.mongoUri);
 
-  app.listen(port, () => {
-    console.log(`IncidentDesk backend listening on port ${port}`);
+  app.listen(config.port, () => {
+    console.log(`IncidentDesk backend listening on port ${config.port}`);
   });
 }
 
