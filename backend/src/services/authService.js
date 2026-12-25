@@ -21,6 +21,15 @@ class DuplicateEmailError extends Error {
   }
 }
 
+class InvalidCredentialsError extends Error {
+  constructor() {
+    super("Invalid email or password.");
+    this.name = "InvalidCredentialsError";
+    this.code = "INVALID_CREDENTIALS";
+    this.statusCode = 401;
+  }
+}
+
 function serializePublicUser(user) {
   if (!user) {
     return null;
@@ -75,9 +84,46 @@ async function register(input, options = {}) {
   }
 }
 
+async function login(input, options = {}) {
+  const email =
+    typeof input?.email === "string"
+      ? input.email.trim().toLowerCase()
+      : "";
+  const password =
+    typeof input?.password === "string" ? input.password : "";
+
+  if (!email || !password) {
+    throw new InvalidCredentialsError();
+  }
+
+  const UserModel = options.UserModel || User;
+  const query = UserModel.findOne({ email });
+  const user =
+    query && typeof query.select === "function"
+      ? await query.select("+passwordHash")
+      : await query;
+
+  if (!user || !user.passwordHash) {
+    throw new InvalidCredentialsError();
+  }
+
+  const passwordMatches = await bcrypt.compare(
+    password,
+    user.passwordHash,
+  );
+
+  if (!passwordMatches) {
+    throw new InvalidCredentialsError();
+  }
+
+  return serializePublicUser(user);
+}
+
 module.exports = {
   register,
+  login,
   serializePublicUser,
   RegistrationValidationError,
   DuplicateEmailError,
+  InvalidCredentialsError,
 };

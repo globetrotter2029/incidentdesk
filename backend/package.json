@@ -7,7 +7,7 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "seed:admin": "node src/seed/adminSeed.js",
-    "test": "jest --runInBand"
+    "test": "node --test"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

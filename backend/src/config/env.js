@@ -74,10 +74,51 @@ if (process.env.PORT !== undefined) {
   }
 }
 
+const jwtExpiresInValue =
+  process.env.JWT_EXPIRES_IN
+    ? process.env.JWT_EXPIRES_IN.trim()
+    : "1h";
+
+function parseJwtLifetime(value) {
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return seconds > 0 && seconds <= 3600 ? seconds : null;
+  }
+
+  const match = /^([1-9]\d*)(s|m|h)$/.exec(value);
+
+  if (!match) {
+    return null;
+  }
+
+  const amount = Number(match[1]);
+  const unit = match[2];
+  const seconds =
+    unit === "s"
+      ? amount
+      : unit === "m"
+        ? amount * 60
+        : amount * 60 * 60;
+
+  return seconds > 0 && seconds <= 3600 ? seconds : null;
+}
+
+const jwtLifetimeSeconds = parseJwtLifetime(jwtExpiresInValue);
+
+if (jwtLifetimeSeconds === null) {
+  throw new Error(
+    "JWT_EXPIRES_IN must be a positive duration of 1 hour or less.",
+  );
+}
+
 module.exports = {
   mongoUri: process.env.MONGODB_URI.trim(),
   jwtSecret,
+  jwtExpiresIn: jwtLifetimeSeconds,
   clientUrl: clientUrl.toString().replace(/\/$/, ""),
+  cookieSecure:
+    nodeEnv === "production" ||
+    process.env.COOKIE_SECURE === "true",
   nodeEnv,
   port,
 };

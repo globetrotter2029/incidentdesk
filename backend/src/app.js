@@ -1,5 +1,41 @@
 const express = require("express");
+const cookieParser = require("cookie-parser");
+const cors = require("cors");
+const config = require("./config/env");
+const authRoutes = require("./routes/authRoutes");
 
 const app = express();
+
+app.use(express.json());
+app.use(cookieParser());
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || origin === config.clientUrl) {
+        callback(null, true);
+        return;
+      }
+
+      const error = new Error("Origin is not allowed by CORS.");
+      error.status = 403;
+      error.code = "CORS_ORIGIN_NOT_ALLOWED";
+      callback(error);
+    },
+    credentials: true,
+  }),
+);
+app.use("/api/auth", authRoutes);
+app.use((error, req, res, next) => {
+  if (error.code === "CORS_ORIGIN_NOT_ALLOWED") {
+    return res.status(error.status || 403).json({
+      error: {
+        code: error.code,
+        message: error.message,
+      },
+    });
+  }
+
+  return next(error);
+});
 
 module.exports = app;
