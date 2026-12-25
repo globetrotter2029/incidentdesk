@@ -3,6 +3,7 @@ const cookieParser = require("cookie-parser");
 const cors = require("cors");
 const config = require("./config/env");
 const authRoutes = require("./routes/authRoutes");
+const incidentRoutes = require("./routes/incidentRoutes");
 const { csrfProtection } = require("./middleware/csrf");
 
 const app = express();
@@ -27,6 +28,7 @@ app.use(
 );
 app.use(csrfProtection);
 app.use("/api/auth", authRoutes);
+app.use("/api/incidents", incidentRoutes);
 app.use((error, req, res, next) => {
   if (error.code === "CORS_ORIGIN_NOT_ALLOWED") {
     return res.status(error.status || 403).json({
