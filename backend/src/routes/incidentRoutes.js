@@ -5,6 +5,9 @@ const { csrfProtection } = require("../middleware/csrf");
 const {
   createIncidentController,
   listIncidentController,
+  getIncidentController,
+  updateIncidentController,
+  deleteIncidentController,
 } = require("../controllers/incidentController");
 
 function createIncidentRouter(options = {}) {
@@ -23,6 +26,29 @@ function createIncidentRouter(options = {}) {
     authenticate({ UserModel: options.UserModel }),
     requireRole("engineer", "admin"),
     createIncidentController(options),
+  );
+
+  router.get(
+    "/:id",
+    authenticate({ UserModel: options.UserModel }),
+    requireRole("engineer", "admin"),
+    getIncidentController(options),
+  );
+
+  router.patch(
+    "/:id",
+    csrfProtection,
+    authenticate({ UserModel: options.UserModel }),
+    requireRole("engineer", "admin"),
+    updateIncidentController(options),
+  );
+
+  router.delete(
+    "/:id",
+    csrfProtection,
+    authenticate({ UserModel: options.UserModel }),
+    requireRole("admin"),
+    deleteIncidentController(options),
   );
 
   return router;

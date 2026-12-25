@@ -33,3 +33,17 @@ Run `npm --prefix backend run dev` and confirm the server reports its listening 
 The backend test script is configured for Jest and Supertest, but tests will be added in a later development phase.
 
 Environment examples are in `backend/.env.example` and `frontend/.env.example`. Do not commit real `.env` files or credentials.
+
+## MongoDB Transaction Requirement
+
+Deleting an incident and its timeline requires MongoDB transaction support to ensure both operations succeed or neither operation is applied. Use a replica-set or sharded MongoDB deployment. Standalone MongoDB deployments do not support multi-document transactions, so incident deletion will fail safely rather than risk partial deletion.
+
+## Incident deletion
+
+Incident and timeline deletion requires MongoDB transaction support, such as a replica-set or sharded deployment.
+
+Environment examples are in `backend/.env.example` and `frontend/.env.example`. Do not commit real `.env` files or credentials.
+
+## MongoDB Transaction Requirement
+
+Deleting an incident and its timeline requires MongoDB transaction support to ensure both operations succeed or neither operation is applied. Use a replica-set or sharded MongoDB deployment. Standalone MongoDB deployments do not support multi-document transactions, so incident deletion will fail safely rather than risk partial deletion.

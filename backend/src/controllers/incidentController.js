@@ -24,6 +24,29 @@ function sendError(res, error) {
     });
   }
 
+  if (
+    error instanceof incidentService.InvalidIncidentIdError ||
+    error instanceof incidentService.IncidentNotFoundError
+  ) {
+    return res.status(error.statusCode).json({
+      error: {
+        code: error.code,
+        message: error.message,
+      },
+    });
+  }
+
+  if (
+    error instanceof incidentService.DeletionTransactionError
+  ) {
+    return res.status(error.statusCode).json({
+      error: {
+        code: error.code,
+        message: error.message,
+      },
+    });
+  }
+
   return res.status(500).json({
     error: {
       code: "SERVER_ERROR",
@@ -71,7 +94,50 @@ function listIncidentController(options = {}) {
   };
 }
 
+function getIncidentController(options = {}) {
+  return async function getById(req, res) {
+    try {
+      const result = await incidentService.getIncidentById(
+        req.params.id,
+        options,
+      );
+      return res.status(200).json({ data: result });
+    } catch (error) {
+      return sendError(res, error);
+    }
+  };
+}
+
+function updateIncidentController(options = {}) {
+  return async function update(req, res) {
+    try {
+      const incident = await incidentService.updateIncident(
+        req.params.id,
+        req.body,
+        options,
+      );
+      return res.status(200).json({ data: incident });
+    } catch (error) {
+      return sendError(res, error);
+    }
+  };
+}
+
+function deleteIncidentController(options = {}) {
+  return async function remove(req, res) {
+    try {
+      await incidentService.deleteIncident(req.params.id, options);
+      return res.status(204).send();
+    } catch (error) {
+      return sendError(res, error);
+    }
+  };
+}
+
 module.exports = {
   createIncidentController,
   listIncidentController,
+  getIncidentController,
+  updateIncidentController,
+  deleteIncidentController,
 };

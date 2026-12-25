@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const Incident = require("../models/Incident");
 const User = require("../models/User");
+const IncidentEvent = require("../models/IncidentEvent");
 const { serializePublicUser } = require("./authService");
 
 class IncidentValidationError extends Error {
@@ -74,6 +75,33 @@ class IncidentQueryError extends Error {
     this.code = "VALIDATION_ERROR";
     this.statusCode = 400;
     this.details = details;
+  }
+}
+
+class InvalidIncidentIdError extends Error {
+  constructor() {
+    super("Incident must be a valid MongoDB ObjectId.");
+    this.name = "InvalidIncidentIdError";
+    this.code = "INVALID_ID";
+    this.statusCode = 400;
+  }
+}
+
+class IncidentNotFoundError extends Error {
+  constructor() {
+    super("The incident was not found.");
+    this.name = "IncidentNotFoundError";
+    this.code = "INCIDENT_NOT_FOUND";
+    this.statusCode = 404;
+  }
+}
+
+class DeletionTransactionError extends Error {
+  constructor(message = "Incident deletion failed and was rolled back.") {
+    super(message);
+    this.name = "DeletionTransactionError";
+    this.code = "DELETE_TRANSACTION_FAILED";
+    this.statusCode = 500;
   }
 }
 
@@ -502,14 +530,400 @@ async function createIncident(input, authenticatedUser, options = {}) {
   return serializeIncident(incident, assigneeUser, authenticatedUser);
 }
 
+function validateIncidentId(id) {
+  if (
+    typeof id !== "string" ||
+    !/^[a-fA-F0-9]{24}$/.test(id) ||
+    !mongoose.Types.ObjectId.isValid(id)
+  ) {
+    throw new InvalidIncidentIdError();
+  }
+}
+
+function serializeTimelineEvent(event) {
+  const plainEvent =
+    typeof event.toObject === "function"
+      ? event.toObject()
+      : { ...event };
+  const actor =
+    plainEvent.actor && typeof plainEvent.actor === "object"
+      ? plainEvent.actor
+      : null;
+
+  const result = {
+    id: plainEvent._id ? String(plainEvent._id) : plainEvent.id,
+    type: plainEvent.type,
+  };
+
+  if (plainEvent.type === "comment") {
+    result.comment = plainEvent.comment;
+  }
+
+  if (plainEvent.type === "status") {
+    result.previousStatus = plainEvent.previousStatus;
+    result.newStatus = plainEvent.newStatus;
+  }
+
+  result.actor = actor
+    ? {
+        id: actor._id ? String(actor._id) : actor.id,
+        name: actor.name,
+        role: actor.role,
+      }
+    : null;
+  result.createdAt = plainEvent.createdAt;
+
+  return result;
+}
+
+async function populateIncidentQuery(query) {
+  if (query && typeof query.populate === "function") {
+    query.populate("assignee", "name email role");
+    query.populate("creator", "name email role");
+  }
+  return await query;
+}
+
+async function getIncidentById(id, options = {}) {
+  validateIncidentId(id);
+
+  const IncidentModel = options.IncidentModel || Incident;
+  const IncidentEventModel =
+    options.IncidentEventModel || IncidentEvent;
+
+  const incident = await populateIncidentQuery(
+    IncidentModel.findById(id),
+  );
+
+  if (!incident) {
+    throw new IncidentNotFoundError();
+  }
+
+  let eventQuery = IncidentEventModel.find({ incident: id });
+
+  if (eventQuery && typeof eventQuery.populate === "function") {
+    eventQuery.populate("actor", "name role");
+  }
+  if (eventQuery && typeof eventQuery.sort === "function") {
+    eventQuery.sort({ createdAt: 1, _id: 1 });
+  }
+
+  const events = await eventQuery;
+  const timeline = (Array.isArray(events) ? events : []).map(
+    serializeTimelineEvent,
+  );
+
+  return {
+    incident: serializeIncident(
+      incident,
+      incident.assignee &&
+      typeof incident.assignee === "object"
+        ? incident.assignee
+        : null,
+      incident.creator &&
+      typeof incident.creator === "object"
+        ? incident.creator
+        : null,
+    ),
+    timeline,
+  };
+}
+
+function validateIncidentUpdate(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return {
+      isValid: false,
+      errors: [
+        { field: "body", message: "Request body must be a JSON object." },
+      ],
+      updates: {},
+    };
+  }
+
+  const allowedFields = ["title", "description", "service", "severity", "assignee"];
+  const forbiddenFields = [
+    "status",
+    "creator",
+    "rootCause",
+    "fix",
+    "prevention",
+    "resolvedAt",
+    "closedAt",
+    "createdAt",
+    "updatedAt",
+    "_id",
+  ];
+  const errors = [];
+  const updates = {};
+  let supportedFieldCount = 0;
+
+  for (const field of forbiddenFields) {
+    if (Object.prototype.hasOwnProperty.call(input, field)) {
+      errors.push({
+        field,
+        message: `${field} cannot be modified through this endpoint.`,
+      });
+    }
+  }
+
+  for (const field of Object.keys(input)) {
+    if (!allowedFields.includes(field)) {
+      if (!forbiddenFields.includes(field)) {
+        errors.push({
+          field,
+          message: `${field} is not allowed.`,
+        });
+      }
+      continue;
+    }
+
+    supportedFieldCount += 1;
+
+    if (field === "assignee") {
+      if (input.assignee === null) {
+        updates.assignee = null;
+      } else if (
+        typeof input.assignee !== "string" ||
+        !/^[a-fA-F0-9]{24}$/.test(input.assignee) ||
+        !mongoose.Types.ObjectId.isValid(input.assignee)
+      ) {
+        errors.push({
+          field: "assignee",
+          message: "assignee must be null or a valid MongoDB ObjectId.",
+        });
+      } else {
+        updates.assignee = input.assignee;
+      }
+      continue;
+    }
+
+    if (typeof input[field] !== "string") {
+      errors.push({
+        field,
+        message: `${field} must be a string.`,
+      });
+      continue;
+    }
+
+    const value = input[field].trim();
+
+    if (field === "severity") {
+      if (!SEVERITIES.includes(value)) {
+        errors.push({
+          field: "severity",
+          message: "Severity must be SEV1, SEV2, SEV3, or SEV4.",
+        });
+      } else {
+        updates.severity = value;
+      }
+      continue;
+    }
+
+    if (!value) {
+      errors.push({
+        field,
+        message: `${field} must not be empty.`,
+      });
+      continue;
+    }
+
+    const maximum =
+      field === "title"
+        ? 200
+        : field === "description"
+          ? 10000
+          : 100;
+
+    if (value.length > maximum) {
+      errors.push({
+        field,
+        message: `${field} must not exceed ${maximum} characters.`,
+      });
+      continue;
+    }
+
+    updates[field] = value;
+  }
+
+  if (supportedFieldCount === 0 && errors.length === 0) {
+    errors.push({
+      field: "body",
+      message: "At least one supported field must be supplied.",
+    });
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors,
+    updates,
+  };
+}
+
+async function updateIncident(id, input, options = {}) {
+  validateIncidentId(id);
+
+  if (
+    input &&
+    typeof input === "object" &&
+    !Array.isArray(input) &&
+    Object.prototype.hasOwnProperty.call(input, "assignee") &&
+    input.assignee !== null &&
+    (
+      typeof input.assignee !== "string" ||
+      !/^[a-fA-F0-9]{24}$/.test(input.assignee) ||
+      !mongoose.Types.ObjectId.isValid(input.assignee)
+    )
+  ) {
+    throw new InvalidAssigneeIdError();
+  }
+
+  const validation = validateIncidentUpdate(input);
+  if (!validation.isValid) {
+    throw new IncidentValidationError(validation.errors);
+  }
+
+  const IncidentModel = options.IncidentModel || Incident;
+  const UserModel = options.UserModel || User;
+
+  if (validation.updates.assignee !== undefined) {
+    if (validation.updates.assignee !== null) {
+      const assigneeUser = await UserModel.findById(
+        validation.updates.assignee,
+      );
+
+      if (!assigneeUser) {
+        throw new AssigneeNotFoundError();
+      }
+      if (assigneeUser.role !== "engineer") {
+        throw new AssigneeNotEngineerError();
+      }
+    }
+  }
+
+  const query = IncidentModel.findByIdAndUpdate(
+    id,
+    { $set: validation.updates },
+    { new: true, runValidators: true },
+  );
+
+  const incident = await populateIncidentQuery(query);
+
+  if (!incident) {
+    throw new IncidentNotFoundError();
+  }
+
+  let assigneeUser = null;
+  if (incident.assignee && typeof incident.assignee === "object") {
+    assigneeUser = incident.assignee;
+  }
+
+  let creatorUser = null;
+  if (incident.creator && typeof incident.creator === "object") {
+    creatorUser = incident.creator;
+  }
+
+  return serializeIncident(incident, assigneeUser, creatorUser);
+}
+
+async function deleteIncident(id, options = {}) {
+  validateIncidentId(id);
+
+  const IncidentModel = options.IncidentModel || Incident;
+  const IncidentEventModel =
+    options.IncidentEventModel || IncidentEvent;
+  const startSession =
+    options.startSession ||
+    (() => mongoose.startSession());
+
+  let session;
+
+  try {
+    session = await startSession();
+  } catch (error) {
+    throw new DeletionTransactionError(
+      "Incident deletion requires a MongoDB transaction.",
+    );
+  }
+
+  if (!session || typeof session.withTransaction !== "function") {
+    if (session && typeof session.endSession === "function") {
+      await session.endSession();
+    }
+    throw new DeletionTransactionError(
+      "Incident deletion requires a MongoDB transaction.",
+    );
+  }
+
+  try {
+    await session.withTransaction(async () => {
+      const incidentQuery = IncidentModel.findById(id);
+      if (
+        incidentQuery &&
+        typeof incidentQuery.session === "function"
+      ) {
+        incidentQuery.session(session);
+      }
+      const incident = await incidentQuery;
+
+      if (!incident) {
+        throw new IncidentNotFoundError();
+      }
+
+      await IncidentEventModel.deleteMany(
+        { incident: id },
+        { session },
+      );
+
+      const deleteQuery = IncidentModel.findByIdAndDelete(
+        id,
+        { session },
+      );
+
+      if (
+        deleteQuery &&
+        typeof deleteQuery.session === "function"
+      ) {
+        deleteQuery.session(session);
+      }
+      const deletedIncident = await deleteQuery;
+
+      if (!deletedIncident) {
+        throw new IncidentNotFoundError();
+      }
+    });
+
+    return { deleted: true };
+  } catch (error) {
+    if (error instanceof IncidentNotFoundError) {
+      throw error;
+    }
+    throw new DeletionTransactionError(
+      "Incident deletion failed and was rolled back.",
+    );
+  } finally {
+    if (typeof session.endSession === "function") {
+      await session.endSession();
+    }
+  }
+}
+
 module.exports = {
   createIncident,
   listIncidents,
+  getIncidentById,
+  updateIncident,
+  deleteIncident,
+  validateIncidentUpdate,
+  serializeTimelineEvent,
+  validateIncidentId,
   validateListQuery,
   buildListSort,
   validateCreateIncident,
   serializeIncident,
   IncidentValidationError,
+  InvalidIncidentIdError,
+  IncidentNotFoundError,
+  DeletionTransactionError,
   InvalidAssigneeIdError,
   AssigneeNotFoundError,
   AssigneeNotEngineerError,
