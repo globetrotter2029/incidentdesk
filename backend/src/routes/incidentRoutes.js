@@ -4,10 +4,18 @@ const requireRole = require("../middleware/requireRole");
 const { csrfProtection } = require("../middleware/csrf");
 const {
   createIncidentController,
+  listIncidentController,
 } = require("../controllers/incidentController");
 
 function createIncidentRouter(options = {}) {
   const router = express.Router();
+
+  router.get(
+    "/",
+    authenticate({ UserModel: options.UserModel }),
+    requireRole("engineer", "admin"),
+    listIncidentController(options),
+  );
 
   router.post(
     "/",

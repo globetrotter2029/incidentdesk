@@ -47,6 +47,31 @@ function createIncidentController(options = {}) {
   };
 }
 
+function listIncidentController(options = {}) {
+  return async function list(req, res) {
+    try {
+      const result = await incidentService.listIncidents(req.query, options);
+      return res.status(200).json({
+        data: result.data,
+        meta: result.meta,
+      });
+    } catch (error) {
+      if (error instanceof incidentService.IncidentQueryError) {
+        return res.status(error.statusCode).json({
+          error: {
+            code: error.code,
+            message: error.message,
+            details: error.details,
+          },
+        });
+      }
+
+      return sendError(res, error);
+    }
+  };
+}
+
 module.exports = {
   createIncidentController,
+  listIncidentController,
 };
